@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Board definitions for Linux-on-LiteX-VexRiscv.
-Provides base Board class and vendor/board implementations.
+Board definitions for Zephyr-on-LiteX-VexRiscv.
+Provides base Board class and vendor/board implementations optimized for Zephyr RTOS.
 """
 
-# This file is part of Linux-on-LiteX-VexRiscv
-# Copyright (c) 2019-2024, Linux-on-LiteX-VexRiscv Developers
+# This file is part of Zephyr-on-LiteX-VexRiscv
+# Copyright (c) 2019-2025, Zephyr-on-LiteX-VexRiscv Developers
 # SPDX-License-Identifier: BSD-2-Clause
 
 # Board Definition ---------------------------------------------------------------------------------
@@ -19,18 +19,20 @@ except ImportError:
     sipeed_tang_primer_20k = None
 
 class Board:
-    """Base class for FPGA board definitions."""
+    """Base class for FPGA board definitions optimized for Zephyr RTOS."""
     soc_kwargs = {
         "integrated_rom_size": 0x10000,
-        "integrated_sram_size": 0x1800,
-        "l2_size": 0
+        "integrated_sram_size": 0x2000,  # Increased for Zephyr
+        "l2_size": 0,
+        "timer_uptime": True,            # Enable uptime timer for Zephyr
+        "csr_data_width": 32,           # 32-bit CSR for better Zephyr compatibility
     }
     def __init__(self, soc_cls=None, soc_capabilities=None, soc_constants=None):
         """Initialize board with SoC class, capabilities, and constants."""
         if soc_capabilities is None:
             soc_capabilities = {}
         if soc_constants is None:
-            soc_constants = {}
+            soc_constants = {"ZEPHYR_RTOS": 1}  # Mark as Zephyr target
         self.soc_cls = soc_cls
         self.soc_capabilities = soc_capabilities
         self.soc_constants = soc_constants
@@ -52,28 +54,49 @@ class Board:
 
 # Sipeed Tang Nano 20K support ---------------------------------------------------------------------
 class SipeedTangNano20K(Board):
-    """Board definition for Sipeed Tang Nano 20K."""
+    """Board definition for Sipeed Tang Nano 20K optimized for Zephyr RTOS."""
     soc_kwargs = {"l2_size": 2048} # Use Wishbone and L2 for memory accesses.
     def __init__(self):
-        """Initialize Sipeed Tang Nano 20K board."""
+        """Initialize Sipeed Tang Nano 20K board for Zephyr."""
         if sipeed_tang_nano_20k is None:
             raise ImportError("Could not import sipeed_tang_nano_20k from misc.targets.")
         Board.__init__(self, sipeed_tang_nano_20k.BaseSoC, soc_capabilities={
-            # Communication
-            "serial",
-            "sdcard",
+            # Core Zephyr features
+            "gpio",          # GPIO support for Zephyr drivers
+            "timer",         # Timer support for Zephyr scheduling
+            "uart",          # UART for console and shell
+            # User interface for Zephyr applications
+            "leds",          # Standard LEDs controllable by Zephyr
+            "rgb_led",       # RGB LED with PWM for Zephyr
+            "buttons",       # User buttons with IRQ support
+            "reset_button",  # Hardware reset functionality
+            # Communication peripherals for Zephyr
+            "spi",           # SPI master for sensor communication
+            "i2c",           # I2C master for device communication
+            "sdcard",        # SD card support for file systems
+            # Additional Zephyr features
+            "pwm",           # PWM support for motor control, etc.
+        }, soc_constants={
+            "ZEPHYR_RTOS": 1,
+            "ZEPHYR_BOARD": "sipeed_tang_nano_20k",
         })
 
 # Sipeed Tang Primer 20K support -------------------------------------------------------------------
 class SipeedTangPrimer20K(Board):
-    """Board definition for Sipeed Tang Primer 20K."""
+    """Board definition for Sipeed Tang Primer 20K optimized for Zephyr RTOS."""
     soc_kwargs = {"l2_size": 512} # Use Wishbone and L2 for memory accesses.
     def __init__(self):
-        """Initialize Sipeed Tang Primer 20K board."""
+        """Initialize Sipeed Tang Primer 20K board for Zephyr."""
         if sipeed_tang_primer_20k is None:
             raise ImportError("Could not import sipeed_tang_primer_20k from litex_boards.targets.")
         Board.__init__(self, sipeed_tang_primer_20k.BaseSoC, soc_capabilities={
+            # Core Zephyr features  
+            "gpio",          # GPIO support for Zephyr drivers
+            "timer",         # Timer support for Zephyr scheduling
+            "uart",          # UART for console and shell
             # Communication
-            "serial",
-            "spisdcard",
+            "spisdcard",     # SPI-based SD card support
+        }, soc_constants={
+            "ZEPHYR_RTOS": 1,
+            "ZEPHYR_BOARD": "sipeed_tang_primer_20k",
         })

@@ -3,11 +3,11 @@
 # Copyright (c) 2025, Fabian Alvarez [SantaCRC] (contact@fabianalvarez.dev)
 #
 """
-CLI tool to build and load the SoC on the Tang Nano 20K.
+CLI tool to build and load the SoC on the Tang Nano 20K for Zephyr RTOS.
 Exposes arguments for selecting `device`, `variant`, `toolchain`, UART baudrate, build actions
-(`--build`, `--load`, `--flash`), and network/TFTP, SPI, and RootFS settings.
+(`--build`, `--load`, `--flash`), and peripheral configuration for Zephyr applications.
 Example:
-    python make.py --toolchain gowin --build --load --uart-baudrate 115200
+    python bitstream_generator.py --toolchain gowin --build --load --uart-baudrate 115200
 """
 import logging
 import os
@@ -19,7 +19,8 @@ from litex.soc.integration.builder import Builder
 from litex.soc.cores.cpu.vexriscv_smp import VexRiscvSMP
 from litepcie.software import generate_litepcie_software
 from misc.boards import *
-from misc.soc_linux import SoCLinux
+from misc.soc_zephyr import SoCZephyr
+from misc.uptime64 import Uptime64
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
@@ -55,24 +56,33 @@ def log_soc_constants(constants, build_dir):
             file.write(f"{key}: {value}\n")
 
 def add_optional_interfaces(soc, board, args):
-    """Add optional interfaces based on board capabilities."""
-    if "spisdcard" in board.soc_capabilities:
-        soc.add_spi_sdcard()
-    if "sdcard" in board.soc_capabilities:
-        soc.add_sdcard()
-    if "ethernet" in board.soc_capabilities:
-        soc.configure_ethernet(remote_ip=args.remote_ip)
-    if "rgb_led" in board.soc_capabilities:
-        soc.add_rgb_led()
-    if "switches" in board.soc_capabilities:
-        soc.add_switches()
-    if "spi" in board.soc_capabilities:
-        soc.add_spi(args.spi_data_width, args.spi_clk_freq)
-    if "i2c" in board.soc_capabilities:
-        soc.add_i2c()
+    """Add optional interfaces based on board capabilities for Zephyr."""
+    try:
+        if "spisdcard" in board.soc_capabilities:
+            try:
+                soc.add_spi_sdcard()
+            except Exception as e:
+                log.warning(f"Could not add SPI SDCard: {e}")
+        
+        if "sdcard" in board.soc_capabilities:
+            try:
+                soc.add_sdcard()
+            except Exception as e:
+                log.warning(f"Could not add SDCard: {e}")
+        
+        # Add Zephyr-specific peripherals
+        if hasattr(soc, 'configure_zephyr_peripherals'):
+            try:
+                soc.configure_zephyr_peripherals()
+            except Exception as e:
+                log.warning(f"Could not configure Zephyr peripherals: {e}")
+    
+    except Exception as e:
+        log.error(f"Error adding optional interfaces: {e}")
+        log.info("Continuing with basic SoC configuration")
 
 def setup_soc(board, args):
-    """Setup SoC and board parameters."""
+    """Setup SoC and board parameters for Zephyr."""
     soc_kwargs = Board.soc_kwargs.copy()
     if args.with_wishbone_memory:
         soc_kwargs["l2_size"] = max(soc_kwargs.get("l2_size", 0), 2048)
@@ -88,14 +98,18 @@ def setup_soc(board, args):
     if args.toolchain is not None:
         soc_kwargs["toolchain"] = args.toolchain
     soc_kwargs["uart_baudrate"] = int(args.uart_baudrate)
+    
+    # Zephyr-specific configuration
     if "crossover" in board.soc_capabilities:
         soc_kwargs["uart_name"] = "crossover"
     if "usb_fifo" in board.soc_capabilities:
         soc_kwargs["uart_name"] = "usb_fifo"
     if "usb_acm" in board.soc_capabilities:
         soc_kwargs["uart_name"] = "usb_acm"
-    if "leds" in board.soc_capabilities:
-        soc_kwargs["with_led_chaser"] = True
+    
+    # Disable LED chaser for Zephyr (we'll use GPIO control instead)
+    soc_kwargs["with_led_chaser"] = False
+    
     if "ethernet" in board.soc_capabilities:
         soc_kwargs["with_ethernet"] = True
     if "pcie" in board.soc_capabilities:
@@ -112,18 +126,25 @@ def setup_soc(board, args):
         soc_kwargs["with_usb_host"] = True
     if "ps_ddr" in board.soc_capabilities:
         soc_kwargs["with_ps_ddr"] = True
-    soc = SoCLinux(board.soc_cls, **soc_kwargs)
+    
+    soc = SoCZephyr(board.soc_cls, **soc_kwargs)
+    
+    # Add uptime counter for Zephyr timing
+    soc.submodules.uptime0 = Uptime64()
+    soc.add_csr("uptime0") 
+    
     board.platform = soc.platform
     for key, value in board.soc_constants.items():
         soc.add_constant(key, value)
+    
     identifier = {
-        "sipeed_tang_nano_20k": "Sipeed Tang Nano 20K Linux SoC by Fabian Alvarez (SantaCRC)"
+        "sipeed_tang_nano_20k": "Sipeed Tang Nano 20K Zephyr SoC by Fabian Alvarez (SantaCRC)"
     }
     soc.constants['CONFIG_IDENTIFIER'] = identifier["sipeed_tang_nano_20k"]
     return soc
 
 def build_and_generate(soc, board, board_name, args):
-    """Build SoC, generate device tree, boot config, PCIe driver, and docs."""
+    """Build SoC, generate Zephyr device tree, board configs, and docs."""
     build_dir = os.path.join("build", board_name)
     os.makedirs(os.path.join(build_dir, "logs"), exist_ok=True)
     log_soc_constants(soc.constants, build_dir)
@@ -135,25 +156,30 @@ def build_and_generate(soc, board, board_name, args):
         csr_csv=os.path.join(build_dir, "csr.csv")
     )
     builder.build(run=args.build, build_name=board_name)
-    soc.generate_dts(board_name, args.rootfs)
-    soc.compile_dts(board_name, args.fdtoverlays)
-    soc.combine_dtb(board_name, args.fdtoverlays)
-    shutil.copyfile(
-        f"software/boot_{args.rootfs}.json", "software/boot.json"
-    )
+    
+    # Generate Zephyr-specific files instead of Linux DTS
+    soc.generate_zephyr_dts(board_name)
+    soc.generate_zephyr_config(board_name)
+    
+    # Generate PCIe driver if needed
     if "pcie" in soc.constants.get('CONFIG_IDENTIFIER', ''):
         generate_litepcie_software(soc, os.path.join(builder.output_dir, "driver"))
+    
+    # Load/flash bitstream
     if args.load:
         board.load(filename=builder.get_bitstream_filename(mode="sram"))
     if args.flash:
         board.flash(filename=builder.get_bitstream_filename(mode="flash"))
+    
+    # Generate documentation
     if args.doc:
         soc.generate_doc(board_name)
 
 def main():
-    """Main entry point for bitstream generation and board programming."""
+    """Main entry point for bitstream generation and board programming for Zephyr."""
     description = (
-        "Zephyr on Tang Nano 20k by SantaCRC\n\n"
+        "Zephyr RTOS on Tang Nano 20K by SantaCRC\n"
+        "Build and deploy Zephyr-compatible SoC bitstreams\n\n"
     )
     parser = argparse.ArgumentParser(
         description=description,
@@ -162,17 +188,13 @@ def main():
     parser.add_argument("--device", default=None, help="FPGA device.")
     parser.add_argument("--variant", default=None, help="FPGA board variant.")
     parser.add_argument("--toolchain", default=None, help="Toolchain used to build.")
-    parser.add_argument("--uart-baudrate", default=115.2e3, type=float, help="UART baudrate.")
+    parser.add_argument("--uart-baudrate", default=115.2e3, type=float, help="UART baudrate for Zephyr console.")
     parser.add_argument("--build", action="store_true", help="Build bitstream.")
     parser.add_argument("--load", action="store_true", help="Load bitstream (to SRAM).")
     parser.add_argument("--flash", action="store_true", help="Flash bitstream/images (to Flash).")
     parser.add_argument("--doc", action="store_true", help="Build documentation.")
-    parser.add_argument("--local-ip", default="192.168.1.50", help="Local IP address.")
-    parser.add_argument("--remote-ip", default="192.168.1.100", help="Remote IP address of TFTP server.")
     parser.add_argument("--spi-data-width", default=8, type=int, help="SPI data width (max bits per xfer).")
     parser.add_argument("--spi-clk-freq", default=1_000_000, type=int, help="SPI clock frequency.")
-    parser.add_argument("--fdtoverlays", default="", help="Device Tree overlays to apply.")
-    parser.add_argument("--rootfs", default="mmcblk0p2", choices=["ram0", "mmcblk0p2"], help="Location of the RootFS.")
     VexRiscvSMP.args_fill(parser)
     args = parser.parse_args()
     board_name = "sipeed_tang_nano_20k"

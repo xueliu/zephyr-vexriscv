@@ -23,6 +23,7 @@ from litex.soc.cores.gpio import GPIOIn
 from litex.soc.cores.led import LedChaser, WS2812
 from litex.soc.cores.video import VideoGowinHDMIPHY
 
+
 from litedram.modules import M12L64322A  # TODO: use the real model number
 from litedram.phy import GENSDRPHY
 
@@ -88,7 +89,7 @@ class BaseSoC(SoCCore):
     """Base SoC for Tang Nano 20K with configurable peripherals."""
 
     def __init__(self, toolchain="gowin", sys_clk_freq=48e6,
-                 with_led_chaser=True, with_rgb_led=False, with_buttons=True,
+                 with_led_chaser=False, with_rgb_led=False, with_buttons=True,
                  with_spi_flash=False, with_video_terminal=False,
                  with_video_colorbars=False, **kwargs):
         """Initialize BaseSoC with specified configuration."""

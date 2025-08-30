@@ -1,185 +1,206 @@
-
 /*
- * Copyright (c) 2024 Ditso Labs
- * SPDX-License-Identifier: Apache-2.0
+ * Tang Nano 20K LiteX SoC (VexRiscv)
+ * System timer: LiteX timer0
  */
 
 /dts-v1/;
 
 #include <zephyr/dt-bindings/gpio/gpio.h>
 
-/ {
-        compatible = "litex,tang_nano_20k";
-        model = "Tang Nano 20K LiteX SoC with VexRiscV";
-        #address-cells = <1>;
-        #size-cells = <1>;
+ / {
+	compatible = "litex,tang_nano_20k";
+	model = "Tang Nano 20K LiteX SoC with VexRiscV";
+	#address-cells = <1>;
+	#size-cells = <1>;
 
-
-        chosen {
+	chosen {
 		zephyr,console = &uart0;
 		zephyr,shell-uart = &uart0;
 		zephyr,sram = &memory;
+		zephyr,system-timer = &timer0;   /* <-- clave para k_msleep */
 	};
 
-        sys_clk: clock-48000000 {
-            compatible = "fixed-clock";
-            #clock-cells = <0>;
-            clock-frequency  = <48000000>;
-        };
+	sys_clk: clock-48000000 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <48000000>;
+	};
 
-        cpus {
-            #address-cells = <1>;
-            #size-cells    = <0>;
-            timebase-frequency = <48000000>;
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <48000000>; /* no usado si no hay CLINT */
 
-            CPU0: cpu@0 {
-                device_type = "cpu";
-                compatible = "riscv";
-                riscv,isa = "rv32i2p0_ma";
-                riscv,isa-base = "rv32i";
-                riscv,isa-extensions = "a", "i", "m";
-                mmu-type = "riscv,sv32";
-                reg = <0>;
-                clock-frequency = <48000000>;
-                status = "okay";
-                
-                d-cache-size = <4096>;
-                d-cache-sets = <1>;
-                d-cache-block-size = <64>;
+		CPU0: cpu@0 {
+			device_type = "cpu";
+			compatible = "riscv";
+			riscv,isa = "rv32i2p0_ma";
+			riscv,isa-base = "rv32i";
+			riscv,isa-extensions = "a", "i", "m";
+			mmu-type = "riscv,sv32";
+			reg = <0>;
+			clock-frequency = <48000000>;
+			status = "okay";
 
-                i-cache-size = <4096>;
-                i-cache-sets = <1>;
-                i-cache-block-size = <64>;
+			d-cache-size = <4096>;
+			d-cache-sets = <1>;
+			d-cache-block-size = <64>;
+			i-cache-size = <4096>;
+			i-cache-sets = <1>;
+			i-cache-block-size = <64>;
 
-                
-                tlb-split;
-                d-tlb-size = <4>;
-                d-tlb-sets = <4>;
+			tlb-split;
+			d-tlb-size = <4>;
+			d-tlb-sets = <4>;
+			i-tlb-size = <4>;
+			i-tlb-sets = <4>;
 
-                i-tlb-size = <4>;
-                i-tlb-sets = <4>;
+			L0: interrupt-controller {
+				#address-cells = <0>;
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+	};
 
-                
-                L0: interrupt-controller {
-                    #address-cells = <0>;
-                    #interrupt-cells = <0x00000001>;
-                    interrupt-controller;
-                    compatible = "riscv,cpu-intc";
-                };
-            };
+	memory: memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x00800000>; /* 8 MiB */
+	};
 
-            
-        };
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
 
-        memory: memory@40000000 {
-            device_type = "memory";
-            reg = <0x40000000 0x00800000>;
-        };
+		opensbi@40f00000 {
+			reg = <0x40f00000 0x00080000>;
+		};
+	};
 
-        reserved-memory {
-            #address-cells = <1>;
-            #size-cells    = <1>;
-            ranges;
+	vreg_mmc: vreg_mmc {
+		compatible = "regulator-fixed";
+		regulator-name = "vreg_mmc";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
 
-            opensbi@40f00000 {
-                reg = <0x40f00000 0x80000>;
-            };
+	soc {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "simple-bus";
+		interrupt-parent = <&intc0>;
+		ranges;
 
-        };
+		soc_ctrl0: soc_controller@f0000800 {
+			compatible = "litex,soc-controller";
+			reg = <0xf0000800 0x0000000c>;
+			reg-names = "reset";
+			status = "okay";
+		};
 
-        vreg_mmc: vreg_mmc {
-            compatible = "regulator-fixed";
-            regulator-name = "vreg_mmc";
-            regulator-min-microvolt = <3300000>;
-            regulator-max-microvolt = <3300000>;
-            regulator-always-on;
-        };
+		/* --- CLINT eliminado (no usado). Si quieres, puedes añadirlo luego bien formateado. --- */
 
-        soc {
-            #address-cells = <1>;
-            #size-cells    = <1>;
-            compatible = "simple-bus";
-            interrupt-parent = <&intc0>;
-            ranges;
+		/* PLIC/INTC con direcciones ABSOLUTAS coherentes al unit-address */
+		intc0: interrupt-controller@f0c00bc0 {
+			compatible = "litex,vexriscv-intc0";
+			/* Antes eran offsets 0xbc0 / 0xfc0. Aquí usamos direcciones completas. */
+			reg = <0xf0c00bc0 0x00000004   /* irq_mask */
+			       0xf0c00fc0 0x00000004>; /* irq_pending */
+			reg-names = "irq_mask", "irq_pending";
+			#address-cells = <0>;
+			#interrupt-cells = <2>;
+			interrupt-controller;
+			interrupts-extended = <&L0 11 &L0 9>;
+			riscv,max-priority = <7>;
+		};
 
-            soc_ctrl0: soc_controller@f0000800 {
-                compatible = "litex,soc-controller";
-                reg = <0xf0000800 0xc>;
-                status = "okay";
-                reg-names = "reset";
-            };
+		uart0: serial@f0001000 {
+			compatible = "litex,uart";
+			reg = <0xf0001000 0x00000004   /* rxtx */
+			       0xf0001004 0x00000004   /* txfull */
+			       0xf0001008 0x00000004   /* rxempty */
+			       0xf000100c 0x00000004   /* ev_status */
+			       0xf0001010 0x00000004   /* ev_pending */
+			       0xf0001014 0x00000004   /* ev_enable */
+			       0xf0001018 0x00000004   /* txempty */
+			       0xf000101c 0x00000004>; /* rxfull */
+			reg-names = "rxtx", "txfull", "rxempty", "ev_status",
+			            "ev_pending", "ev_enable", "txempty", "rxfull";
+			interrupt-parent = <&intc0>;
+			interrupts = <3 0>; /* uart_interrupt = 3 (actualizado) */
+			current-speed = <115200>;
+			status = "okay";
+		};
 
-            intc0: interrupt-controller@f0c00000 {
-                compatible = "litex,vexriscv-intc0";
-                reg = <0xbc0 0x4 0xfc0 0x4>;
-                #address-cells = <0>;
-                #interrupt-cells = <2>;
-                interrupt-controller;
-                interrupts-extended = <
-                    &L0 11 &L0 9>;
-				riscv,max-priority = <7>;
-                reg-names = "irq_mask", "irq_pending";
-                
-            };
+		/* --- LiteX timer como system timer --- */
+		timer0: timer@e0000800 {
+			compatible = "litex,timer0";          /* binding Zephyr */
+			reg = <0xe0000800 0x20>;        /* 8 regs x 4B: load..ev_enable */
+			interrupt-parent = <&intc0>;
+			interrupts = <2 1>;                   /* IRQ 2, nivel/alto */
+			clocks = <&sys_clk>;
+			status = "okay";
+		};
 
-            uart0: serial@f0001000 {
-                compatible = "litex,uart";
-                reg = <0xf0001000 0x100>;
-                interrupt-parent = <&intc0>;
-                interrupts = <2 10>;
-                current-speed = <115200>;
-                reg = <0xf0001000 0x4    /* rxtx */
-                    0xf0001004 0x4    /* txfull */
-                    0xf0001008 0x4    /* rxempty */
-                    0xf000100c 0x4    /* ev_status */
-                    0xf0001010 0x4    /* ev_pending */
-                    0xf0001014 0x4    /* ev_enable */
-                    0xf0001018 0x4    /* txempty */
-                    0xf000101c 0x4>;  /* rxfull */
-                reg-names = "rxtx",
-                            "txfull",
-                            "rxempty",
-                            "ev_status",
-                            "ev_pending",
-                            "ev_enable",
-                            "txempty",
-                            "rxfull";
-                status = "okay";
-            };
+		mmc0: mmc@f0005000 {
+			compatible = "litex,mmc";
+			reg = <0xf0005000 0x00000100 /* phy     */
+			       0xf0003800 0x00000100 /* core    */
+			       0xf0003000 0x00000100 /* reader  */
+			       0xf0004800 0x00000100 /* writer  */
+			       0xf0004000 0x00000100 /* irq     */>;
+			reg-names = "phy", "core", "reader", "writer", "irq";
+			clocks = <&sys_clk>;
+			vmmc-supply = <&vreg_mmc>;
+			bus-width = <4>;
+			interrupt-parent = <&intc0>;
+			interrupts = <4 0>; /* actualizado para evitar conflicto con ethmac */
+			status = "okay";
+		};
 
-            mmc0: mmc@f0005000 {
-                compatible = "litex,mmc";
-                reg = <0xf0005000 0x100>,
-                      <0xf0003800 0x100>,
-                      <0xf0003000 0x100>,
-                      <0xf0004800 0x100>,
-                      <0xf0004000 0x100>;
-                reg-names = "phy", "core", "reader", "writer", "irq";
-                clocks = <&sys_clk>;
-                vmmc-supply = <&vreg_mmc>;
-                bus-width = <0x04>;
-                interrupts = <3 0>;
-                status = "okay";
-            };
+		leds: gpio@f0002800 {
+			compatible = "litex,gpio";
+			reg = <0xf0002800 0x00000004>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			ngpios = <4>;
+			status = "okay";
+			port-is-output;
+		};
+	};
 
-            leds: gpio@f0002800 {
-                compatible = "litex,gpio";
-                reg = <0xf0002800 0x4>;
-                gpio-controller;
-                #gpio-cells = <2>;
-                ngpios = <4>;
-                status = "disabled";
-                
-            };
+	/* LEDs discretos usando el puerto &leds */
+	board_leds: gpio-leds {
+		compatible = "gpio-leds";
 
-        };
+		led0_node: led0 {
+			gpios = <&leds 0 GPIO_ACTIVE_LOW>;
+			label = "LED0";
+		};
 
-        aliases {
+		led1_node: led1 {
+			gpios = <&leds 1 GPIO_ACTIVE_LOW>;
+			label = "LED1";
+		};
 
-        };
+		led2_node: led2 {
+			gpios = <&leds 2 GPIO_ACTIVE_LOW>;
+			label = "LED2";
+		};
 
-};
+		led3_node: led3 {
+			gpios = <&leds 3 GPIO_ACTIVE_LOW>;
+			label = "LED3";
+		};
+	};
 
-&leds {
-        status = "okay";
+	aliases {
+		led0 = &led0_node;
+		led1 = &led1_node;
+		led2 = &led2_node;
+		led3 = &led3_node;
+	};
 };
