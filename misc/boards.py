@@ -73,7 +73,7 @@ class SipeedTangNano20K(Board):
             # Communication peripherals for Zephyr
             "spi",           # SPI master for sensor communication
             "i2c",           # I2C master for device communication
-            "sdcard",        # SD card support for file systems
+            # "sdcard",        # SD card support for file systems
             # Additional Zephyr features
             "pwm",           # PWM support for motor control, etc.
         }, soc_constants={

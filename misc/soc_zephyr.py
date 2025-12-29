@@ -199,7 +199,155 @@ def SoCZephyr(soc_cls, **kwargs):
                 print(f"⚠ Error generating Zephyr DTS: {e}")
 
         def _generate_zephyr_dts_content(self, soc_json, board_name):
-            """Generate Zephyr-specific device tree content."""
+            """Generate Zephyr DTS by patching a pre-defined template with real CSR addresses."""
+            import re
+            from pathlib import Path
+            
+            # Path to the pre-defined template DTS
+            template_path = Path("boards/ditsolabs/tang_nano_20k/tang_nano_20k.dts")
+            if not template_path.exists():
+                print(f"⚠ Template DTS not found at {template_path}, falling back to minimal generation")
+                return self._generate_minimal_dts(soc_json, board_name)
+            
+            print(f"📄 Using template DTS: {template_path}")
+            template = template_path.read_text(encoding="utf-8")
+            
+            # Extract CSR base addresses from csr.json
+            csr_bases = soc_json.get("csr_bases", {})
+            clk_freq = soc_json.get("constants", {}).get("config_clock_frequency", 48000000)
+            
+            # Mapping of DTS node prefixes to CSR peripheral names
+            # Format: "dts_node_prefix": "csr_name"
+            node_to_csr = {
+                "uart0": "uart",
+                "serial": "uart",
+                "timer0": "timer0",
+                "leds": "zephyr_leds",
+                "intc0": None,  # Interrupt controller - special handling
+                "soc_ctrl0": "ctrl",
+                "mmc0": None,  # MMC not in current build
+            }
+            
+            patched = template
+            
+            # Patch each peripheral's addresses
+            for node_prefix, csr_name in node_to_csr.items():
+                if csr_name and csr_name in csr_bases:
+                    new_addr = csr_bases[csr_name]
+                    
+                    # Pattern 1: Patch unit-address in node definition
+                    # e.g., "uart0: serial@f0001000" -> "uart0: serial@e0001800"
+                    patched = re.sub(
+                        rf'({node_prefix}:\s+\w+@)[0-9a-fA-F]+',
+                        rf'\g<1>{new_addr:x}',
+                        patched
+                    )
+                    
+                    # Pattern 2: Patch first reg address in multi-reg nodes
+                    # This is tricky for nodes with multiple reg entries
+                    # For UART: reg = <0xf0001000 0x04 0xf0001004 0x04 ...>
+                    # We need to offset each subsequent register
+                    
+            # Special handling for UART (has 8 registers, each 4 bytes apart)
+            if "uart" in csr_bases:
+                uart_base = csr_bases["uart"]
+                # Build the new reg array for UART (8 registers)
+                uart_regs = []
+                for i in range(8):
+                    uart_regs.append(f"0x{uart_base + i*4:08x} 0x00000004")
+                uart_reg_str = "reg = <" + "   /* rxtx */\n\t\t\t       ".join(uart_regs[:1])
+                # Actually, let's just patch the base address and keep offsets relative
+                # Find the uart block and patch its first address
+                patched = re.sub(
+                    r'(serial@)[0-9a-fA-F]+',
+                    rf'\g<1>{uart_base:x}',
+                    patched
+                )
+                # Patch reg values - replace old base with new base
+                old_uart_base = 0xf0001000  # From template
+                patched = patched.replace(f"0x{old_uart_base:08x}", f"0x{uart_base:08x}")
+                patched = patched.replace(f"0x{old_uart_base+0x04:08x}", f"0x{uart_base+0x04:08x}")
+                patched = patched.replace(f"0x{old_uart_base+0x08:08x}", f"0x{uart_base+0x08:08x}")
+                patched = patched.replace(f"0x{old_uart_base+0x0c:08x}", f"0x{uart_base+0x0c:08x}")
+                patched = patched.replace(f"0x{old_uart_base+0x10:08x}", f"0x{uart_base+0x10:08x}")
+                patched = patched.replace(f"0x{old_uart_base+0x14:08x}", f"0x{uart_base+0x14:08x}")
+                patched = patched.replace(f"0x{old_uart_base+0x18:08x}", f"0x{uart_base+0x18:08x}")
+                patched = patched.replace(f"0x{old_uart_base+0x1c:08x}", f"0x{uart_base+0x1c:08x}")
+            
+            # Timer0 patching - detailed registers
+            if "timer0" in csr_bases:
+                timer_base = csr_bases["timer0"]
+                old_timer_base = 0xe0000800  # From template
+                # Patch unit-address
+                patched = re.sub(
+                    r'(timer0:\s+timer@)[0-9a-fA-F]+',
+                    rf'\g<1>{timer_base:x}',
+                    patched
+                )
+                # Patch each register address (offsets 0x00 to 0x1c for load..ev_enable)
+                for offset in [0x00, 0x04, 0x08, 0x0c, 0x10, 0x14, 0x18, 0x1c]:
+                    old_addr = old_timer_base + offset
+                    new_addr = timer_base + offset
+                    patched = patched.replace(f"0x{old_addr:08x}", f"0x{new_addr:08x}")
+                
+                # Also patch uptime registers (uptime0 CSR)
+                if "uptime0" in csr_bases:
+                    uptime_base = csr_bases["uptime0"]
+                    old_uptime_base = 0xe0000000  # Template default
+                    patched = patched.replace(f"0x{old_uptime_base:08x}", f"0x{uptime_base:08x}")
+                    patched = patched.replace(f"0x{old_uptime_base+0x04:08x}", f"0x{uptime_base+0x04:08x}")
+            
+            # LEDs GPIO patching
+            if "zephyr_leds" in csr_bases:
+                leds_base = csr_bases["zephyr_leds"]
+                old_leds_base = 0xf0002800  # From template
+                patched = re.sub(
+                    r'(leds:\s+gpio@)[0-9a-fA-F]+',
+                    rf'\g<1>{leds_base:x}',
+                    patched
+                )
+                patched = patched.replace(f"0x{old_leds_base:08x}", f"0x{leds_base:08x}")
+            
+            # SOC Controller patching
+            if "ctrl" in csr_bases:
+                ctrl_base = csr_bases["ctrl"]
+                old_ctrl_base = 0xf0000800  # From template
+                patched = re.sub(
+                    r'(soc_ctrl0:\s+soc_controller@)[0-9a-fA-F]+',
+                    rf'\g<1>{ctrl_base:x}',
+                    patched
+                )
+                patched = patched.replace(f"0x{old_ctrl_base:08x}", f"0x{ctrl_base:08x}")
+            
+            # Update clock frequency if different
+            patched = re.sub(
+                r'clock-frequency = <\d+>',
+                f'clock-frequency = <{clk_freq}>',
+                patched
+            )
+            patched = re.sub(
+                r'timebase-frequency = <\d+>',
+                f'timebase-frequency = <{clk_freq}>',
+                patched
+            )
+            
+            # Update model name
+            patched = patched.replace(
+                'model = "Tang Nano 20K LiteX SoC with VexRiscV"',
+                f'model = "Sipeed Tang Nano 20K - Zephyr SoC"'
+            )
+            
+            # Update compatible string
+            patched = patched.replace(
+                'compatible = "litex,tang_nano_20k"',
+                'compatible = "litex,sipeed_tang_nano_20k"'
+            )
+            
+            print(f"✓ Patched DTS with {len(csr_bases)} peripheral addresses from csr.json")
+            return patched
+        
+        def _generate_minimal_dts(self, soc_json, board_name):
+            """Fallback: Generate minimal DTS if template is not available."""
             csr_base = soc_json.get("csr_base", 0xe0000000)
             clk_freq = soc_json.get("constants", {}).get("config_clock_frequency", 48000000)
             
@@ -212,44 +360,28 @@ def SoCZephyr(soc_cls, **kwargs):
     #address-cells = <1>;
     #size-cells = <1>;
     compatible = "litex,vexriscv";
-    model = "Sipeed Tang Nano 20K - Zephyr SoC";
+    model = "Sipeed Tang Nano 20K - Zephyr SoC (Minimal)";
 
     chosen {{
         zephyr,sram = &ram0;
         zephyr,console = &uart0;
-        zephyr,shell-uart = &uart0;
     }};
 
     cpus {{
         #address-cells = <1>;
         #size-cells = <0>;
-        timebase-frequency = <{clk_freq}>;
-
         cpu@0 {{
             device_type = "cpu";
             compatible = "riscv";
             riscv,isa = "rv32ima";
             reg = <0>;
             clock-frequency = <{clk_freq}>;
-            status = "okay";
-            
-            interrupt-controller {{
-                #interrupt-cells = <1>;
-                interrupt-controller;
-                compatible = "riscv,cpu-intc";
-            }};
         }};
     }};
 
-    memory@40000000 {{
+    ram0: memory@40000000 {{
         device_type = "memory";
-        reg = <0x40000000 0x10000000>;
-    }};
-
-    ram0: memory@10000000 {{
-        device_type = "memory";
-        compatible = "mmio-sram";
-        reg = <0x10000000 0x2000>;
+        reg = <0x40000000 0x00800000>;
     }};
 
     soc {{
@@ -258,86 +390,11 @@ def SoCZephyr(soc_cls, **kwargs):
         compatible = "simple-bus";
         ranges;
 
-        uart0: serial@{csr_base + 0x1800:08x} {{
+        uart0: serial@0x{csr_base + 0x1800:08x} {{
             compatible = "litex,uart";
-            reg = <{csr_base + 0x1800:08x} 0x18>;
+            reg = <0x{csr_base + 0x1800:08x} 0x100>;
             status = "okay";
         }};
-
-        timer0: timer@{csr_base + 0x2800:08x} {{
-            compatible = "litex,timer";
-            reg = <{csr_base + 0x2800:08x} 0x40>;
-            status = "okay";
-        }};
-
-        zephyr_leds: gpio@{csr_base + 0x3000:08x} {{
-            compatible = "litex,gpio";
-            reg = <{csr_base + 0x3000:08x} 0x4>;
-            gpio-controller;
-            #gpio-cells = <2>;
-            ngpios = <6>;
-            status = "okay";
-        }};
-
-        zephyr_buttons: gpio@{csr_base + 0x3800:08x} {{
-            compatible = "litex,gpio";
-            reg = <{csr_base + 0x3800:08x} 0x4>;
-            gpio-controller;
-            #gpio-cells = <2>;
-            ngpios = <2>;
-            status = "okay";
-        }};
-    }};
-
-    leds {{
-        compatible = "gpio-leds";
-        led0: led_0 {{
-            gpios = <&zephyr_leds 0 GPIO_ACTIVE_LOW>;
-            label = "LED0";
-        }};
-        led1: led_1 {{
-            gpios = <&zephyr_leds 1 GPIO_ACTIVE_LOW>;
-            label = "LED1";
-        }};
-        led2: led_2 {{
-            gpios = <&zephyr_leds 2 GPIO_ACTIVE_LOW>;
-            label = "LED2";
-        }};
-        led3: led_3 {{
-            gpios = <&zephyr_leds 3 GPIO_ACTIVE_LOW>;
-            label = "LED3";
-        }};
-        led4: led_4 {{
-            gpios = <&zephyr_leds 4 GPIO_ACTIVE_LOW>;
-            label = "LED4";
-        }};
-        led5: led_5 {{
-            gpios = <&zephyr_leds 5 GPIO_ACTIVE_LOW>;
-            label = "LED5";
-        }};
-    }};
-
-    buttons {{
-        compatible = "gpio-keys";
-        button0: button_0 {{
-            gpios = <&zephyr_buttons 0 GPIO_ACTIVE_LOW>;
-            label = "User Button 0";
-        }};
-        button1: button_1 {{
-            gpios = <&zephyr_buttons 1 GPIO_ACTIVE_LOW>;
-            label = "User Button 1";
-        }};
-    }};
-
-    aliases {{
-        led0 = &led0;
-        led1 = &led1;
-        led2 = &led2;
-        led3 = &led3;
-        led4 = &led4;
-        led5 = &led5;
-        sw0 = &button0;
-        sw1 = &button1;
     }};
 }};
 """
@@ -377,20 +434,30 @@ include(${{ZEPHYR_BASE}}/boards/common/openocd.board.cmake)
             with open(os.path.join(zephyr_dir, "board.cmake"), "w") as f:
                 f.write(cmake_content)
             
-            # Generate Kconfig.board
-            kconfig_content = f"""
-# SPDX-License-Identifier: Apache-2.0
+            # Generate Kconfig.<board_name> - augments the auto-generated board symbol
+            kconfig_content = f"""# SPDX-License-Identifier: Apache-2.0
 
 config BOARD_{board_name.upper()}
-    bool "{board_name.replace('_', ' ').title()}"
-    depends on SOC_RISCV32_LITEX_VEXRISCV
-    select BOARD_HAS_GPIO
-    select BOARD_HAS_UART
-    select BOARD_HAS_TIMER
+    select SOC_LITEX_VEXRISCV
 """
             
-            with open(os.path.join(zephyr_dir, "Kconfig.board"), "w") as f:
+            # Zephyr 4.x uses Kconfig.<board_name> format
+            with open(os.path.join(zephyr_dir, f"Kconfig.{board_name}"), "w") as f:
                 f.write(kconfig_content)
+
+            # Generate Kconfig.defconfig
+            kconfig_defconfig_content = f"""
+# SPDX-License-Identifier: Apache-2.0
+
+if BOARD_{board_name.upper()}
+
+config BOARD
+    default "{board_name}"
+
+endif # BOARD_{board_name.upper()}
+"""
+            with open(os.path.join(zephyr_dir, "Kconfig.defconfig"), "w") as f:
+                f.write(kconfig_defconfig_content)
             
             print(f"✓ Generated Zephyr configuration files in {zephyr_dir}")
 

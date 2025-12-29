@@ -1,6 +1,6 @@
 board:
   name: tang_nano_20k
   full_name: Sipeed Tang Nano 20K 
-  vendor: ditsolabs
+  vendor: sipeed
   socs:
   - name: litex_vexriscv

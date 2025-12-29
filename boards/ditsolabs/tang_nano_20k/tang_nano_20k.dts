@@ -103,17 +103,14 @@
 
 		/* --- CLINT eliminado (no usado). Si quieres, puedes añadirlo luego bien formateado. --- */
 
-		/* PLIC/INTC con direcciones ABSOLUTAS coherentes al unit-address */
-		intc0: interrupt-controller@f0c00bc0 {
+		/* VexRiscv interrupt controller using CSR registers */
+		intc0: interrupt-controller@bc0 {
 			compatible = "litex,vexriscv-intc0";
-			/* Antes eran offsets 0xbc0 / 0xfc0. Aquí usamos direcciones completas. */
-			reg = <0xf0c00bc0 0x00000004   /* irq_mask */
-			       0xf0c00fc0 0x00000004>; /* irq_pending */
-			reg-names = "irq_mask", "irq_pending";
 			#address-cells = <0>;
 			#interrupt-cells = <2>;
 			interrupt-controller;
-			interrupts-extended = <&L0 11 &L0 9>;
+			reg = <0xbc0 0x4 0xfc0 0x4>;
+			reg-names = "irq_mask", "irq_pending";
 			riscv,max-priority = <7>;
 		};
 
@@ -138,7 +135,19 @@
 		/* --- LiteX timer como system timer --- */
 		timer0: timer@e0000800 {
 			compatible = "litex,timer0";          /* binding Zephyr */
-			reg = <0xe0000800 0x20>;        /* 8 regs x 4B: load..ev_enable */
+			reg = <0xe0000800 0x00000004   /* load */
+			       0xe0000804 0x00000004   /* reload */
+			       0xe0000808 0x00000004   /* en */
+			       0xe000080c 0x00000004   /* update_value */
+			       0xe0000810 0x00000004   /* value */
+			       0xe0000814 0x00000004   /* ev_status */
+			       0xe0000818 0x00000004   /* ev_pending */
+			       0xe000081c 0x00000004   /* ev_enable */
+			       0xe0000000 0x00000004   /* uptime_latch */
+			       0xe0000004 0x00000008>; /* uptime_cycles */
+			reg-names = "load", "reload", "en", "update_value", 
+			            "value", "ev_status", "ev_pending", "ev_enable",
+			            "uptime_latch", "uptime_cycles";
 			interrupt-parent = <&intc0>;
 			interrupts = <2 1>;                   /* IRQ 2, nivel/alto */
 			clocks = <&sys_clk>;
